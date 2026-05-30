@@ -1,0 +1,200 @@
+## WebRTC P2P Signaling Sequence - Phase 1
+## Roles:
+##   camera    = camera/device
+##   signaling = websocket signaling server
+##   user      = mobile/web app
+##
+## Notes:
+##   - The token field carries a JWT placeholder in phase 1.
+##   - The signaling server does not verify the token JWT yet.
+##   - Media is P2P after SDP/ICE exchange, not via signaling.
+
+## Command Definitions
+##
+## Every command has timestamp as the final field:
+##   timestamp = Unix epoch time in milliseconds
+##
+## Error codes:
+##   0    OK
+##   4002 ONLY_USER_CAN_CONNECT
+##   4003 TARGET_OFFLINE (Camera offline)
+##   4004 UNKNOWN_SESSION
+##   4005 TARGET_OFFLINE
+##   4006 UNKNOWN_MESSAGE_TYPE
+##   4007 INVALID_JSON
+##
+## Note: In the JSON payloads, both REQ and RES use the same 'type' string (e.g., "register", "connect").
+## The CMD_P2P_* prefixes below are used in this diagram to clarify direction and intent.
+##
+## CMD_P2P_REGISTER_REQ
+##   camera/user -> signaling: { type=register, device_id, token, timestamp }
+##
+## CMD_P2P_REGISTER_RES
+##   signaling -> camera/user: { type=register, device_id, error_code, msg, timestamp }
+##
+## CMD_P2P_CONNECT_REQ
+##   user      -> signaling: { type=connect, device_id, connect_to, timestamp }
+##
+## CMD_P2P_CONNECT_RES
+##   signaling -> user/camera: { type=connect, device_id, session_id, msg: {ice_servers...}, timestamp } (Forwarded Req / Server Res)
+##   camera    -> signaling:   { type=connect, device_id, session_id, error_code, msg, timestamp } (Only sent for NG cases)
+##   signaling -> user:        { type=connect, device_id, session_id, error_code, msg, timestamp } (Forwarded NG Res)
+##
+## CMD_P2P_OFFER_REQ
+##   camera    -> signaling: { type=offer, device_id, session_id, msg="sdp", timestamp }
+##   signaling -> user:      { type=offer, device_id, session_id, msg="sdp", timestamp } (Forwarded)
+##
+## CMD_P2P_ANSWER_REQ
+##   user      -> signaling: { type=answer, device_id, session_id, msg="sdp", timestamp }
+##   signaling -> camera:    { type=answer, device_id, session_id, msg="sdp", timestamp } (Forwarded)
+##
+## CMD_P2P_TRICKLE_REQ
+##   camera/user -> signaling: { type=trickle, device_id, session_id, msg="candidate", timestamp }
+##   signaling -> user/camera: { type=trickle, device_id, session_id, msg="candidate", timestamp } (Forwarded)
+##
+## CMD_P2P_ERROR_RES (used when a message fails processing)
+##   signaling -> camera/user: { type=<original_type>, device_id, session_id?, error_code, msg, timestamp }
+##
+## CMD_P2P_PING_REQ
+##   camera/user -> signaling: { type=ping, device_id, timestamp }
+##
+## CMD_P2P_PONG_RES
+##   signaling -> camera/user: { type=pong, device_id, timestamp }
+
+1) Camera Register Success
+
+camera                                                                                      signaling                                                                                   user
+|                                                                                            |                                                                                            |
+| 1. CMD_P2P_REGISTER_REQ(device_id=camera-01)                                               |                                                                                            |
+|------------------------------------------------------------------------------------------->|                                                                                            |
+| 2. CMD_P2P_REGISTER_RES(error_code=0)                                                      |                                                                                            |
+|<-------------------------------------------------------------------------------------------|                                                                                            |
+| 3. CMD_P2P_PING_REQ(device_id=camera-01)                                                   |                                                                                            |
+|------------------------------------------------------------------------------------------->|                                                                                            |
+| 4. CMD_P2P_PONG_RES(device_id=camera-01)                                                   |                                                                                            |
+|<-------------------------------------------------------------------------------------------|                                                                                            |
+|                                                                                            |                                                                                            |
+
+2) User Register Success
+
+camera                                                                                      signaling                                                                                   user
+|                                                                                            |                                                                                            |
+|                                                                                            | 1. CMD_P2P_REGISTER_REQ(device_id=user-01)                                                 |
+|                                                                                            |<-------------------------------------------------------------------------------------------|
+|                                                                                            | 2. CMD_P2P_REGISTER_RES(error_code=0)                                                      |
+|                                                                                            |------------------------------------------------------------------------------------------->|
+|                                                                                            | 3. CMD_P2P_PING_REQ(device_id=user-01)                                                     |
+|                                                                                            |<-------------------------------------------------------------------------------------------|
+|                                                                                            | 4. CMD_P2P_PONG_RES(device_id=user-01)                                                     |
+|                                                                                            |------------------------------------------------------------------------------------------->|
+|                                                                                            |                                                                                            |
+
+3) Connect Success
+
+camera                                                                                      signaling                                                                                   user
+|                                                                                            |                                                                                            |
+|                                                                                            | 1. CMD_P2P_CONNECT_REQ(connect_to=camera-01)                                               |
+|                                                                                            |<-------------------------------------------------------------------------------------------|
+|                                                                                            | 2. create session_id                                                                       |
+|                                                                                            |                                                                                            |
+| 3. CMD_P2P_CONNECT_RES(session_id, ice_servers)                                            |                                                                                            |
+|<-------------------------------------------------------------------------------------------|                                                                                            |
+|                                                                                            | 4. CMD_P2P_CONNECT_RES(session_id, ice_servers)                                            |
+|                                                                                            |------------------------------------------------------------------------------------------->|
+|                                                                                            |                                                                                            |
+
+4) Connect Failed - Camera Offline
+
+camera                                                                                      signaling                                                                                   user
+|                                                                                            |                                                                                            |
+|                                                                                            | 1. CMD_P2P_CONNECT_REQ(connect_to=missing-camera)                                          |
+|                                                                                            |<-------------------------------------------------------------------------------------------|
+|                                                                                            | 2. CMD_P2P_ERROR_RES(error_code=4003)                                                      |
+|                                                                                            |------------------------------------------------------------------------------------------->|
+|                                                                                            |                                                                                            |
+
+5) Offer / SDP Offer-Answer Success
+
+camera                                                                                      signaling                                                                                   user
+|                                                                                            |                                                                                            |
+| 1. CMD_P2P_OFFER_REQ(session_id, msg=sdp)                                                  |                                                                                            |
+|------------------------------------------------------------------------------------------->|                                                                                            |
+|                                                                                            | 2. CMD_P2P_OFFER_REQ(session_id, msg=sdp)                                                  |
+|                                                                                            |------------------------------------------------------------------------------------------->|
+|                                                                                            | 3. CMD_P2P_ANSWER_REQ(session_id, msg=sdp)                                                 |
+|                                                                                            |<-------------------------------------------------------------------------------------------|
+| 4. CMD_P2P_ANSWER_REQ(session_id, msg=sdp)                                                 |                                                                                            |
+|<-------------------------------------------------------------------------------------------|                                                                                            |
+|                                                                                            |                                                                                            |
+
+6) Offer Failed - Unknown Session
+
+camera                                                                                      signaling                                                                                   user
+|                                                                                            |                                                                                            |
+| 1. CMD_P2P_OFFER_REQ(session_id=unknown, msg=sdp)                                          |                                                                                            |
+|------------------------------------------------------------------------------------------->|                                                                                            |
+| 2. CMD_P2P_ERROR_RES(error_code=4004)                                                      |                                                                                            |
+|<-------------------------------------------------------------------------------------------|                                                                                            |
+|                                                                                            |                                                                                            |
+
+7) Trickle ICE Success
+
+camera                                                                                      signaling                                                                                   user
+|                                                                                            |                                                                                            |
+|                                                                                            | 1. CMD_P2P_TRICKLE_REQ(session_id, msg=candidate)                                          |
+|                                                                                            |<-------------------------------------------------------------------------------------------|
+| 2. CMD_P2P_TRICKLE_REQ(session_id, msg=candidate)                                          |                                                                                            |
+|<-------------------------------------------------------------------------------------------|                                                                                            |
+|                                                                                            |                                                                                            |
+| 3. CMD_P2P_TRICKLE_REQ(session_id, msg=candidate)                                          |                                                                                            |
+|------------------------------------------------------------------------------------------->|                                                                                            |
+|                                                                                            | 4. CMD_P2P_TRICKLE_REQ(session_id, msg=candidate)                                          |
+|                                                                                            |------------------------------------------------------------------------------------------->|
+|                                                                                            |                                                                                            |
+
+8) Trickle ICE Failed - Target Offline
+
+camera                                                                                      signaling                                                                                   user
+|                                                                                            |                                                                                            |
+|                                                                                            | 1. CMD_P2P_TRICKLE_REQ(session_id, msg=candidate)                                          |
+|                                                                                            |<-------------------------------------------------------------------------------------------|
+|                                                                                            | 2. CMD_P2P_ERROR_RES(error_code=4005)                                                      |
+|                                                                                            |------------------------------------------------------------------------------------------->|
+|                                                                                            |                                                                                            |
+
+9) Full Happy Path
+
+camera                                                                                      signaling                                                                                   user
+|                                                                                            |                                                                                            |
+| 1. CMD_P2P_REGISTER_REQ(device_id=camera-01)                                               |                                                                                            |
+|------------------------------------------------------------------------------------------->|                                                                                            |
+| 2. CMD_P2P_REGISTER_RES(error_code=0)                                                      |                                                                                            |
+|<-------------------------------------------------------------------------------------------|                                                                                            |
+|                                                                                            | 3. CMD_P2P_REGISTER_REQ(device_id=user-01)                                                 |
+|                                                                                            |<-------------------------------------------------------------------------------------------|
+|                                                                                            | 4. CMD_P2P_REGISTER_RES(error_code=0)                                                      |
+|                                                                                            |------------------------------------------------------------------------------------------->|
+|                                                                                            | 5. CMD_P2P_CONNECT_REQ(connect_to=camera-01)                                               |
+|                                                                                            |<-------------------------------------------------------------------------------------------|
+| 6. CMD_P2P_CONNECT_RES(session_id, ice_servers)                                            |                                                                                            |
+|<-------------------------------------------------------------------------------------------|                                                                                            |
+|                                                                                            | 7. CMD_P2P_CONNECT_RES(session_id, ice_servers)                                            |
+|                                                                                            |------------------------------------------------------------------------------------------->|
+| 8. CMD_P2P_OFFER_REQ(session_id, msg=sdp)                                                  |                                                                                            |
+|------------------------------------------------------------------------------------------->|                                                                                            |
+|                                                                                            | 9. CMD_P2P_OFFER_REQ(session_id, msg=sdp)                                                  |
+|                                                                                            |------------------------------------------------------------------------------------------->|
+|                                                                                            | 10. CMD_P2P_ANSWER_REQ(session_id, msg=sdp)                                                |
+|                                                                                            |<-------------------------------------------------------------------------------------------|
+| 11. CMD_P2P_ANSWER_REQ(session_id, msg=sdp)                                                |                                                                                            |
+|<-------------------------------------------------------------------------------------------|                                                                                            |
+|                                                                                            | 12. CMD_P2P_TRICKLE_REQ(session_id, msg=candidate)                                         |
+|                                                                                            |<-------------------------------------------------------------------------------------------|
+| 13. CMD_P2P_TRICKLE_REQ(session_id, msg=candidate)                                         |                                                                                            |
+|<-------------------------------------------------------------------------------------------|                                                                                            |
+| 14. CMD_P2P_TRICKLE_REQ(session_id, msg=candidate)                                         |                                                                                            |
+|------------------------------------------------------------------------------------------->|                                                                                            |
+|                                                                                            | 15. CMD_P2P_TRICKLE_REQ(session_id, msg=candidate)                                         |
+|                                                                                            |------------------------------------------------------------------------------------------->|
+|                                                                                            |                                                                                            |
+| <================================================ WebRTC P2P media/data ================================================>|                                                                                            |

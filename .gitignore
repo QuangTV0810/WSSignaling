@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+env/
+venv/
+ENV/
+*.log
+
+# C++ / Build
+test/bin/
+*.o
+*.obj
+*.so
+*.a
+*.lib
+
+# Configuration
+.conf
+test/.conf
+
+# IDEs / OS
+.vscode/
+.idea/
+.DS_Store
+*.swp
+*.swo
